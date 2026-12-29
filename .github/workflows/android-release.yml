@@ -1,0 +1,149 @@
+name: Android release
+
+# A tag alpha-<N> ou beta-<N> num commit da main gera o APK assinado e o release com as notas de docs/notas/<tag>.md.
+# A tag teste-<algo> (qualquer branch) ou rodar à mão só gera o APK como artefato. Push e PR não gastam minutos.
+on:
+  push:
+    tags: ['alpha-*', 'beta-*', 'teste-*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    # ANDROID_RUNS_ON='["self-hosted","macOS","ARM64"]' usa um runner próprio.
+    runs-on: ${{ fromJSON(vars.ANDROID_RUNS_ON || '"ubuntu-latest"') }}
+    timeout-minutes: 30
+    outputs:
+      titulo: ${{ steps.versao.outputs.titulo }}
+      notas: ${{ steps.versao.outputs.notas }}
+      apk: ${{ steps.apk.outputs.nome }}
+      sha256: ${{ steps.apk.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Versão pela tag
+        id: versao
+        env:
+          TAG: ${{ (startsWith(github.ref, 'refs/tags/alpha-') || startsWith(github.ref, 'refs/tags/beta-')) && github.ref_name || '' }}
+        run: .github/scripts/versao-da-tag.sh "$TAG" >> "$GITHUB_OUTPUT"
+      - name: Commit está na main
+        if: (startsWith(github.ref, 'refs/tags/alpha-') || startsWith(github.ref, 'refs/tags/beta-'))
+        run: |
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || {
+            echo "::error::$GITHUB_REF_NAME não aponta para um commit da main"
+            exit 1
+          }
+      - uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          flutter-version: 3.50.1
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - name: Análise
+        run: flutter analyze
+      - name: Testes
+        run: flutter test
+      - name: Chave de assinatura
+        env:
+          CHAVE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          SENHA: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "$CHAVE" ]; then
+            [[ $GITHUB_REF != refs/tags/* ]] || { echo "::error::Falta o secret ANDROID_KEYSTORE_BASE64" >&2; exit 1; }
+            exit 0
+          fi
+          umask 077
+          base64 -d <<< "$CHAVE" > "$RUNNER_TEMP/cota.keystore"
+          printf 'storeFile=%s\nstorePassword=%s\nkeyAlias=androiddebugkey\n' "$RUNNER_TEMP/cota.keystore" "$SENHA" > android/key.properties
+      - name: APK arm64 assinado
+        env:
+          BUILD: ${{ steps.versao.outputs.build }}
+          NOME: ${{ steps.versao.outputs.nome }}
+        run: >-
+          flutter build apk --release --split-per-abi --target-platform android-arm64
+          --build-number="$BUILD" --build-name="$NOME"
+      - name: Conferir assinatura e nomear
+        id: apk
+        env:
+          CERTIFICADO: 15a7e28f4f5b14ab53257e4c59dd3f11ff8296a5cabf162837152f6add96a167
+          NOME: ${{ steps.versao.outputs.nome }}
+        run: |
+          set -euo pipefail
+          origem=build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+          ferramentas=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
+          certificado=$("$ferramentas/apksigner" verify --print-certs "$origem" | sed -n 's/.*certificate SHA-256 digest: //p')
+          if [[ $GITHUB_REF == refs/tags/* && $certificado != "$CERTIFICADO" ]]; then
+            echo "::error::O APK não foi assinado com a chave do Cota" >&2
+            exit 1
+          fi
+          nome="cota-$NOME-arm64.apk"
+          mkdir -p saida && cp "$origem" "saida/$nome"
+          sha=$(cd saida && sha256sum "$nome" | tee "$nome.sha256" | cut -d' ' -f1)
+          echo "nome=$nome" >> "$GITHUB_OUTPUT"
+          echo "sha256=$sha" >> "$GITHUB_OUTPUT"
+      - name: Manifesto do app
+        env:
+          BUILD: ${{ steps.versao.outputs.build }}
+          NOME: ${{ steps.versao.outputs.nome }}
+          APK: ${{ steps.apk.outputs.nome }}
+          SHA: ${{ steps.apk.outputs.sha256 }}
+          NOTAS: ${{ steps.versao.outputs.notas }}
+          TAG: ${{ (startsWith(github.ref, 'refs/tags/alpha-') || startsWith(github.ref, 'refs/tags/beta-')) && github.ref_name || 'teste' }}
+        run: .github/scripts/manifesto.sh "$BUILD" "$NOME" "$APK" "$SHA" "$TAG" "$NOTAS" > saida/latest.json
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: apk
+          path: saida/
+          retention-days: 14
+
+  release:
+    needs: build
+    if: (startsWith(github.ref, 'refs/tags/alpha-') || startsWith(github.ref, 'refs/tags/beta-'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: apk
+          path: saida
+      - name: Release com as notas da versão
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TITULO: ${{ needs.build.outputs.titulo }}
+          NOTAS: ${{ needs.build.outputs.notas }}
+          APK: ${{ needs.build.outputs.apk }}
+        run: |
+          set -euo pipefail
+          (cd saida && sha256sum "$APK" > SHA256SUMS)
+          gh release create "$GITHUB_REF_NAME" --latest --verify-tag \
+            --title "$TITULO" --notes-file "$NOTAS" "saida/$APK" saida/SHA256SUMS saida/latest.json
+      - name: Resumo
+        env:
+          TITULO: ${{ needs.build.outputs.titulo }}
+          APK: ${{ needs.build.outputs.apk }}
+          SHA256: ${{ needs.build.outputs.sha256 }}
+          URL: ${{ github.server_url }}/${{ github.repository }}/releases/download
+        run: |
+          {
+            echo "### $TITULO"
+            echo "- APK: $URL/$GITHUB_REF_NAME/$APK"
+            echo "- SHA-256: \`$SHA256\`"
+          } >> "$GITHUB_STEP_SUMMARY"
