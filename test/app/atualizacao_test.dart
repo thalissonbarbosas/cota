@@ -2,10 +2,13 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:cota/app/atualizador.dart';
+import 'package:cota/app/seguranca/cadeado.dart';
+import 'package:cota/data/banco.dart';
 import 'package:cota/app/estado.dart';
 import 'package:cota/domain/atualizacao.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import 'apoio.dart';
 
@@ -27,6 +30,31 @@ void main() {
     e = await novoEstado();
     a = e.atualizador as AtualizadorFalso;
   }
+
+  group('flavor play', () {
+    test('não procura, não avisa e não chama o Atualizador', () async {
+      sqfliteFfiInit();
+      final db = await abrirBanco(
+        inMemoryDatabasePath,
+        fabrica: databaseFactoryFfiNoIsolate,
+      );
+      final falso = AtualizadorFalso()..manifesto = dez;
+      final p = AppEstado(
+        db,
+        agora: () => DateTime(2027, 1, 5),
+        arquivos: ArquivosFalsos(),
+        atualizador: falso,
+        pasta: PastaFalsa(),
+        cadeado: Cadeado(cofre: CofreFalso(), biometria: BiometriaFalsa()),
+        comAtualizador: false,
+      );
+      await p.iniciar();
+      final r = await p.procurarAtualizacao(forcar: true);
+      expect(r.leu, isFalse);
+      expect(p.versaoNova, isNull);
+      expect(falso.buscas, 0);
+    });
+  });
 
   group('estado', () {
     setUp(() async {

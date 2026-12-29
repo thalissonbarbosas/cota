@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math';
 
+import 'package:flutter/services.dart' show appFlavor;
 import 'package:flutter/material.dart';
 import 'package:sqflite/sqflite.dart';
 
@@ -37,7 +38,9 @@ class AppEstado extends ChangeNotifier {
     this.arquivos = const ArquivosDoAparelho(),
     this.atualizador = const AtualizadorDoAparelho(),
     this.pasta = const PastaDoAparelho(),
-  }) : cadeado =
+    bool? comAtualizador,
+  }) : comAtualizador = comAtualizador ?? appFlavor != 'play',
+       cadeado =
            cadeado ??
            Cadeado(
              cofre: const CofreDoAparelho(),
@@ -56,6 +59,7 @@ class AppEstado extends ChangeNotifier {
   final Cadeado cadeado;
   final Arquivos arquivos;
   final Atualizador atualizador;
+  final bool comAtualizador;
   final PastaDeBackup pasta;
 
   late Competencia mes;
@@ -114,13 +118,15 @@ class AppEstado extends ChangeNotifier {
     await cadeado.iniciar();
     await _lerBackupDiario();
     await recarregar();
-    unawaited(
-      procurarAtualizacao().then<void>(
-        (_) {},
-        onError: (Object erro) =>
-            debugPrint('Atualização: ${erro.runtimeType}'),
-      ),
-    );
+    if (comAtualizador) {
+      unawaited(
+        procurarAtualizacao().then<void>(
+          (_) {},
+          onError: (Object erro) =>
+              debugPrint('Atualização: ${erro.runtimeType}'),
+        ),
+      );
+    }
   }
 
   Future<void> recarregar() async {
@@ -1165,6 +1171,7 @@ class AppEstado extends ChangeNotifier {
     bool forcar = false,
   }) async {
     const nada = (leu: false, nova: null);
+    if (!comAtualizador) return nada;
     if (!forcar) {
       if (!procurarAtualizacoes) return nada;
       final ultima = await cadastros.config('atualizacao.ultima');
