@@ -140,24 +140,25 @@ class TelaMais extends StatelessWidget {
               () => abrir(const TelaPerguntas()),
             ),
           ]),
-          _Grupo('Atualizações', [
-            CheckboxListTile(
-              key: const ValueKey('procurar-atualizacoes'),
-              secondary: const _Icone(Icons.system_update_outlined),
-              title: const Text('Procurar atualizações'),
-              subtitle: const Text(
-                'Ao abrir, uma vez por dia. Só lê a versão no GitHub; nada seu sai do aparelho.',
+          if (e.comAtualizador)
+            _Grupo('Atualizações', [
+              CheckboxListTile(
+                key: const ValueKey('procurar-atualizacoes'),
+                secondary: const _Icone(Icons.system_update_outlined),
+                title: const Text('Procurar atualizações'),
+                subtitle: const Text(
+                  'Ao abrir, uma vez por dia. Só lê a versão no GitHub; nada seu sai do aparelho.',
+                ),
+                value: e.procurarAtualizacoes,
+                onChanged: (v) => e.mudarProcurarAtualizacoes(v ?? true),
               ),
-              value: e.procurarAtualizacoes,
-              onChanged: (v) => e.mudarProcurarAtualizacoes(v ?? true),
-            ),
-            _Opcao(
-              Icons.refresh,
-              'Verificar atualização',
-              null,
-              () => _verificar(context, e),
-            ),
-          ]),
+              _Opcao(
+                Icons.refresh,
+                'Verificar atualização',
+                null,
+                () => _verificar(context, e),
+              ),
+            ]),
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 20),
             child: Text(

@@ -49,7 +49,7 @@ class MainActivity : FlutterFragmentActivity() {
                     ),
                 )
             }
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "cota/atualizacao")
+        if (BuildConfig.COM_ATUALIZADOR) MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "cota/atualizacao")
             .setMethodCallHandler { chamada, resposta ->
                 when (chamada.method) {
                     "versao" -> resposta.success(versao())

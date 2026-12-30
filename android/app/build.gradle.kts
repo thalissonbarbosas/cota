@@ -30,6 +30,19 @@ android {
         versionName = flutter.versionName
     }
 
+    flavorDimensions += "distribuicao"
+    productFlavors {
+        create("direto") {
+            dimension = "distribuicao"
+            buildConfigField("boolean", "COM_ATUALIZADOR", "true")
+        }
+        create("play") {
+            dimension = "distribuicao"
+            buildConfigField("boolean", "COM_ATUALIZADOR", "false")
+        }
+    }
+    buildFeatures { buildConfig = true }
+
     val chave = Properties().also { props ->
         rootProject.file("key.properties").takeIf { it.exists() }?.inputStream()?.use(props::load)
     }
